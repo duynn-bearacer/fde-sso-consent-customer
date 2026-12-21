@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>FDE SSO test consent</title>
+		<!-- Test-only consent page for the Supabase OAuth server (SSO test of OFE-7). Not production. -->
+	</head>
+	<body style="font-family: sans-serif; max-width: 420px; margin: 40px auto; padding: 0 16px">
+		<h1>FDE SSO（テスト）</h1>
+		<!-- A Supabase session left from an earlier sign-in: let the user keep it or switch accounts. -->
+		<div id="account" hidden>
+			<p>ログイン中: <b id="current"></b></p>
+			<button id="continue">このアカウントで続行</button>
+			<button id="switch">別のアカウントでログイン</button>
+		</div>
+		<form id="login" hidden>
+			<p><label>Email<br /><input id="email" type="email" required style="width: 100%" /></label></p>
+			<p><label>Password<br /><input id="password" type="password" required style="width: 100%" /></label></p>
+			<button>ログイン</button>
+		</form>
+		<div id="consent" hidden>
+			<p><b id="client"></b> が <span id="scope"></span> へのアクセスを求めています。</p>
+			<button id="approve">許可</button> <button id="deny">拒否</button>
+		</div>
+		<p id="msg" style="color: #b00"></p>
+		<script type="module">
+			import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+			const supabase = createClient('https://jpsuuskpjscnrecksibw.supabase.co', 'sb_publishable_9vvCBZfut-sQYaASMQhA6Q_CXGTMFOi');
+
+			const id = new URLSearchParams(location.search).get('authorization_id');
+			const $ = (x) => document.getElementById(x);
+			const fail = (e) => ($('msg').textContent = e?.message ?? String(e));
+
+			async function showConsent() {
+				const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(id);
+				if (error) return fail(error);
+				// Already approved before: Supabase answers the redirect back to the exam system.
+				if (!data.authorization_id && data.redirect_url) return location.assign(data.redirect_url);
+				$('client').textContent = data.client?.name ?? '';
+				$('scope').textContent = data.scope;
+				$('login').hidden = true;
+				$('account').hidden = true;
+				$('consent').hidden = false;
+			}
+
+			async function decide(fn) {
+				const { data, error } = await supabase.auth.oauth[fn](id);
+				if (error) return fail(error);
+				location.assign(data.redirect_url);
+			}
+
+			$('login').onsubmit = async (event) => {
+				event.preventDefault();
+				const { error } = await supabase.auth.signInWithPassword({
+					email: $('email').value,
+					password: $('password').value
+				});
+				if (error) fail(error);
+				else showConsent();
+			};
+			$('continue').onclick = () => showConsent();
+			$('switch').onclick = async () => {
+				// Ends only this browser's Supabase session; the pending authorization_id stays valid.
+				const { error } = await supabase.auth.signOut({ scope: 'local' });
+				if (error) return fail(error);
+				$('account').hidden = true;
+				$('login').hidden = false;
+			};
+			$('approve').onclick = () => decide('approveAuthorization');
+			$('deny').onclick = () => decide('denyAuthorization');
+
+			if (!id) fail('authorization_id がありません（このページは SSO から開かれます）');
+			else if (!supabase.auth.oauth) fail('supabase-js が古すぎます');
+			else {
+				const { user } = (await supabase.auth.getUser()).data;
+				if (user) {
+					// Never continue silently with a remembered account (it may be another tenant's).
+					$('current').textContent = user.email ?? user.id;
+					$('account').hidden = false;
+				} else $('login').hidden = false;
+			}
+		</script>
+	</body>
+</html>
